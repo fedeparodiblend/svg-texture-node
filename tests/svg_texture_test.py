@@ -56,7 +56,7 @@ class SVGTextureTestCase(unittest.TestCase):
         bpy.ops.wm.read_homefile(use_factory_startup=True)
 
     def path(self, *names):
-        filepath = os.path.join(self.directory, *names)
+        filepath = os.path.normpath(os.path.join(self.directory, *names))
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         return filepath
 
@@ -712,6 +712,25 @@ class FileTest(SVGTextureTestCase):
         self.assertIsNone(self.error_get(node))
         self.assertEqual(source_get(node), source)
         self.assertEqual(image_directory_get(node), self.path("b", "c", "svg_texture_cache"))
+
+    def test_paths_between_drives(self):
+        directory_tests = os.path.dirname(os.path.abspath(__file__))
+        if os.path.splitdrive(directory_tests)[0].lower() == os.path.splitdrive(self.directory)[0].lower():
+            self.skipTest("Requires the temporary directory to be on another drive")
+
+        # No relative path exists between Windows drives.
+        source = self.write("wide.svg", SVG_WIDE)
+        with tempfile.TemporaryDirectory(dir=directory_tests) as directory:
+            filepath = os.path.join(directory, "file.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=filepath)
+            self.node_create(source, resolution='512', use_pack=False)
+            bpy.ops.wm.save_mainfile()
+            bpy.ops.wm.open_mainfile(filepath=filepath)
+            node = self.node_get()
+            self.assertIsNone(self.error_get(node))
+            self.assertEqual(node.filepath, source)
+            self.assertTrue(node.image_viewport.filepath.startswith("//svg_texture_cache"))
+            bpy.ops.wm.read_homefile(use_factory_startup=True)
 
     def test_source_changed(self):
         """Files must use the latest version of their sources when opened."""
