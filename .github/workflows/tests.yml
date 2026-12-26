@@ -65,7 +65,7 @@ jobs:
           curl --fail --location --retry 3 "$url/blender-$BLENDER_VERSION.sha256" | grep "  $archive" | sha256sum --check
           cd ..
           case "$archive" in
-            *.zip) unzip -q "blender_download/$archive" ;;
+            *.zip) "$SYSTEMROOT/System32/tar.exe" --extract --file "blender_download/$archive" ;;
             *) tar --extract --file "blender_download/$archive" ;;
           esac
           echo "$GITHUB_WORKSPACE/$name" >> "$GITHUB_PATH"
