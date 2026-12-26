@@ -6,6 +6,8 @@ Use SVG, PDF and PDF-compatible AI files as image textures in Blender's shader e
 - Choose the page or artboard, color space, and separate resolutions for the viewport and final renders.
 - Transparent backgrounds are kept, and available from the *Alpha* output.
   For a solid background, use the alpha as the factor of a *Mix Color* node.
+- No extra render cost. The file is converted to a PNG image before rendering,
+  so Cycles and EEVEE use it like any other image texture.
 - Images are packed in the blend file, so there are no additional files to keep track of.
 - Works with the Simplify texture limits and the viewport texture size limit.
 
@@ -44,7 +46,7 @@ Files saved while rendering are an exception, save them again once the render is
 
 - AI and AIT files must be saved with *Create PDF Compatible File* enabled.
 - EPS files are not supported, save them as PDF or SVG instead.
-- SVG text uses the fonts installed on the system, convert it to paths for consistent results.
+- SVG text uses the fonts installed on the system, convert it to outlines for consistent results.
 - CMYK colors are converted to sRGB, and may differ from the original application.
 - FBX, OBJ and USD files are exported without the texture, like for any image inside of a node group.
   Use *Convert to Image Texture* before exporting.
