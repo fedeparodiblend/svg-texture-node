@@ -1,0 +1,94 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_SERIES: "5.2"
+  BLENDER_VERSION: "5.2.6"
+
+jobs:
+  test:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            archive: tar.xz
+          - platform: windows-x64
+            runner: windows-2025
+            archive: zip
+          - platform: windows-arm64
+            runner: windows-11-arm
+            archive: zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      BLENDER_USER_RESOURCES: ${{ github.workspace }}/blender_user
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libegl1 libgl1 libgl1-mesa-dri libsm6 libxi6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3
+
+      - name: Restore Blender Archive
+        uses: actions/cache@v6
+        with:
+          path: blender_download
+          key: blender-${{ env.BLENDER_VERSION }}-${{ matrix.platform }}
+
+      - name: Install Blender
+        run: |
+          name="blender-$BLENDER_VERSION-${{ matrix.platform }}"
+          archive="$name.${{ matrix.archive }}"
+          url="https://download.blender.org/release/Blender$BLENDER_SERIES"
+          mkdir -p blender_download
+          cd blender_download
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 --remote-name "$url/$archive"
+          fi
+          curl --fail --location --retry 3 "$url/blender-$BLENDER_VERSION.sha256" | grep "  $archive" | sha256sum --check
+          cd ..
+          case "$archive" in
+            *.zip) unzip -q "blender_download/$archive" ;;
+            *) tar --extract --file "blender_download/$archive" ;;
+          esac
+          echo "$GITHUB_WORKSPACE/$name" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Download Wheels
+        run: |
+          for platform in macosx_13_0_arm64 win_amd64 win_arm64 manylinux_2_17_x86_64; do
+            python -m pip download --no-deps --only-binary=:all: --python-version 3.13 --platform "$platform" \
+              --dest svg_texture_node/wheels pypdfium2==5.16.0 resvg-py==0.5.0
+          done
+
+      - name: Build Extension
+        run: |
+          mkdir dist
+          blender --command extension validate svg_texture_node
+          blender --command extension build --source-dir svg_texture_node --output-dir dist
+
+      - name: Install Extension
+        run: blender --command extension install-file --repo user_default --enable dist/*.zip
+
+      - name: Run Tests
+        run: blender --background --factory-startup --python-exit-code 1 --python tests/svg_texture_test.py
