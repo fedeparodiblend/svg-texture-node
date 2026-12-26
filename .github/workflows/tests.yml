@@ -12,6 +12,7 @@ permissions:
 env:
   BLENDER_SERIES: "5.2"
   BLENDER_VERSION: "5.2.6"
+  MESA_VERSION: "26.3.3"
 
 jobs:
   test:
@@ -28,9 +29,13 @@ jobs:
           - platform: windows-x64
             runner: windows-2025
             archive: zip
+            mesa: mesa-llvmpipe-x64
+            mesa_sha256: 4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47
           - platform: windows-arm64
             runner: windows-11-arm
             archive: zip
+            mesa: mesa-llvmpipe-arm64
+            mesa_sha256: 90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8
     defaults:
       run:
         shell: bash
@@ -69,6 +74,17 @@ jobs:
             *) tar --extract --file "blender_download/$archive" ;;
           esac
           echo "$GITHUB_WORKSPACE/$name" >> "$GITHUB_PATH"
+
+      # The runners have no graphics card, and Windows has no software rendering for EEVEE.
+      - name: Install Mesa
+        if: runner.os == 'Windows'
+        run: |
+          archive="${{ matrix.mesa }}-$MESA_VERSION.7z"
+          curl --fail --location --retry 3 --remote-name \
+            "https://github.com/mmozeiko/build-mesa/releases/download/$MESA_VERSION/$archive"
+          echo "${{ matrix.mesa_sha256 }}  $archive" | sha256sum --check
+          "$SYSTEMROOT/System32/tar.exe" --extract --file "$archive" \
+            --directory "blender-$BLENDER_VERSION-${{ matrix.platform }}" opengl32.dll
 
       - uses: actions/setup-python@v7
         with:
