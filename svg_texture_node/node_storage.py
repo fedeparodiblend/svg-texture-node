@@ -24,11 +24,14 @@ from .node_utils import (
 # Custom property of node groups with the settings of the SVG texture node.
 SETTINGS_KEY = "svg_texture"
 
+# Custom property of node groups with the label they got when they were stored.
+LABEL_KEY = "svg_texture_label"
+
 # The number of pages comes first, as it limits the page.
 SETTINGS = (
     "page_count",
     "page",
-    "filepath",
+    "image",
     "resolution_viewport",
     "resolution_viewport_custom",
     "resolution_render",
@@ -47,9 +50,11 @@ def _node_store(node):
     settings = {name: getattr(node, name) for name in SETTINGS}
     group[SETTINGS_KEY] = {name: value for name, value in settings.items() if value is not None}
 
-    label = node.label or bpy.path.basename(node.filepath)
+    label = node.label
+    label_default = node.draw_label()
     node_replace(node, group)
-    group.label = label
+    if not label:
+        group.label = group[LABEL_KEY] = label_default
 
 
 def _node_restore(group, uids_used):
@@ -74,9 +79,9 @@ def _node_restore(group, uids_used):
 
     # Removing the node doesn't release the images used by its custom properties.
     del group[SETTINGS_KEY]
-    label = group.label
+    if group.label == group.get(LABEL_KEY):
+        group.label = ""
     node_replace(group, node)
-    node.label = "" if label == bpy.path.basename(node.filepath) else label
     return node
 
 

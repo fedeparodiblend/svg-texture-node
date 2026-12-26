@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "svg_texture_node"
-version = "1.0.0"
+version = "1.1.0"
 name = "SVG Texture Node"
 tagline = "Use SVG, PDF and AI files as image textures"
 maintainer = "Fede Parodi"

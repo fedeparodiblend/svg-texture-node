@@ -74,8 +74,12 @@ class SVGTextureTestCase(unittest.TestCase):
             node.resolution_viewport = node.resolution_render = resolution
         for name, value in settings.items():
             setattr(node, name, value)
-        node.filepath = filepath
+        if filepath:
+            node.image = bpy.data.images.load(filepath, check_existing=True)
         return node
+
+    def source_get(self, node):
+        return os.path.realpath(bpy.path.abspath(node.image.filepath))
 
     def node_get(self):
         """Find the node again after loading a file."""
@@ -161,7 +165,7 @@ class RasterizeTest(SVGTextureTestCase):
         filepath = self.path("document.pdf")
         pdf_create(filepath, [(255, 0, 0), (0, 255, 0)])
         node = self.node_create(filepath, resolution='512', page=2)
-        node.filepath = self.write("wide.svg", SVG_WIDE)
+        node.image = bpy.data.images.load(self.write("wide.svg", SVG_WIDE))
         self.assertEqual((node.page, node.page_count), (1, 1))
         self.assertEqual(tuple(node.image_viewport.size), (512, 256))
 
@@ -176,7 +180,10 @@ class RasterizeTest(SVGTextureTestCase):
         self.assertEqual(tuple(node.image_viewport.size), (256, 512))
 
     def test_errors(self):
-        self.assertEqual(self.error_get(self.node_create(self.path("missing.svg"))), "File not found")
+        node = self.node_create(self.write("missing.svg", SVG_WIDE))
+        os.remove(self.path("missing.svg"))
+        bpy.ops.node.svg_texture_reload()
+        self.assertEqual(self.error_get(node), "File not found")
         self.assertIn("not a valid SVG", self.error_get(self.node_create(self.write("broken.svg", "broken"))))
         self.assertIn("not a valid PDF", self.error_get(self.node_create(self.write("broken.pdf", "broken"))))
         self.assertIn("PDF compatibility", self.error_get(self.node_create(self.write("legacy.ai", "%!PS"))))
@@ -220,8 +227,34 @@ class NodeTest(SVGTextureTestCase):
 
     def test_clear(self):
         node = self.node_create(self.write("wide.svg", SVG_WIDE), resolution='512')
-        node.filepath = ""
+        node.image = None
         self.assertIsNone(self.image_node_get(node).image)
+
+    def test_image_names(self):
+        node_a = self.node_create(self.write("image.svg", SVG_WIDE), resolution='512')
+        self.assertEqual(node_a.image_viewport.name, "image-512-raster.png")
+        pdf_create(self.path("document.pdf"), [(255, 0, 0), (0, 255, 0)])
+        node = self.node_create(self.path("document.pdf"), resolution='512', page=2)
+        self.assertEqual(node.image_viewport.name, "document-p2-512-raster.png")
+
+        # The name must stay the same after the file changed, also when it is used more than once.
+        node_b = self.node_create(self.path("image.svg"), resolution='512')
+        self.write("image.svg", SVG_TALL)
+        bpy.ops.node.svg_texture_reload()
+        self.assertEqual(node_a.image_viewport, node_b.image_viewport)
+        self.assertEqual(node_a.image_viewport.name, "image-512-raster.png")
+        node_a.image_viewport.name = "Custom"
+        bpy.ops.node.svg_texture_reload()
+        self.assertEqual(node_a.image_viewport.name, "Custom")
+
+    def test_shared_vector_file(self):
+        pdf_create(self.path("document.pdf"), [(255, 0, 0), (0, 255, 0)])
+        node_a = self.node_create(self.path("document.pdf"), resolution='512')
+        node_b = self.node_create(self.path("document.pdf"), resolution='512', page=2)
+        self.assertEqual(node_a.image, node_b.image)
+        self.assertEqual(node_a.image.users, 2)
+        self.assertEqual((node_a.page, node_b.page), (1, 2))
+        self.assertEqual(node_a.draw_label(), "document.pdf")
 
     def test_convert(self):
         node = self.node_create(
@@ -298,7 +331,7 @@ class ActiveImageTest(SVGTextureTestCase):
 
         # Follow the settings of the node, and the active texture.
         image = node.image_viewport
-        node.filepath = self.write("tall.svg", SVG_TALL)
+        node.image = bpy.data.images.load(self.write("tall.svg", SVG_TALL))
         self.assertNotIn(image, list(bpy.data.images))
         self.active_image.update()
         self.assertEqual(self.uv_aspect_get(), 2.0)
@@ -359,7 +392,7 @@ class ActiveImageTest(SVGTextureTestCase):
         node_a = self.node_create(self.write("wide.svg", SVG_WIDE), resolution='512')
         nodes = node_a.id_data.nodes
         node_b = nodes.new("ShaderNodeTexSVG")
-        node_b.filepath = self.write("tall.svg", SVG_TALL)
+        node_b.image = bpy.data.images.load(self.write("tall.svg", SVG_TALL))
         other = next(node for node in nodes if node.type == 'OUTPUT_MATERIAL')
         nodes.active = other
 
@@ -390,6 +423,20 @@ class ActiveImageTest(SVGTextureTestCase):
             nodes.active = node_a
             self.active_image.update()
             self.assertEqual(space.image, node_b.image_viewport)
+
+    def test_image_editor_vector_file(self):
+        """Editors must display the rasterized image when a vector file is chosen."""
+        node = self.node_create(self.write("wide.svg", SVG_WIDE), resolution='512')
+        area = bpy.context.window_manager.windows[0].screen.areas[0]
+        for ui_type in ('IMAGE_EDITOR', 'UV'):
+            for use_pin in (False, True):
+                with self.subTest(ui_type=ui_type, use_pin=use_pin):
+                    area.ui_type = ui_type
+                    space = area.spaces.active
+                    space.image = node.image
+                    space.use_image_pin = use_pin
+                    self.active_image.update()
+                    self.assertEqual((space.image, space.use_image_pin), (node.image_viewport, use_pin))
 
     def test_uv_editor_pin(self):
         """Images must only be pinned in edit mode, while a SVG texture node is active."""
@@ -423,7 +470,7 @@ class ActiveImageTest(SVGTextureTestCase):
             self.assertEqual(state_get(), (node.image_viewport, True))
             # Images that are only used by an editor must not be left behind.
             image = node.image_viewport
-            node.filepath = self.write("tall.svg", SVG_TALL)
+            node.image = bpy.data.images.load(self.write("tall.svg", SVG_TALL))
             self.assertNotIn(image, list(bpy.data.images))
             self.assertEqual((space.image, space.use_image_pin), (node.image_viewport, True))
             self.assertEqual(state_get(), (node.image_viewport, True))
@@ -540,11 +587,11 @@ class StorageTest(SVGTextureTestCase):
     def node_state_get(self):
         node = bpy.data.materials["Material.001"].node_tree.nodes["Logo"]
         attrs = (
-            "bl_idname", "filepath", "resolution_viewport", "resolution_render", "colorspace", "use_pack",
+            "bl_idname", "resolution_viewport", "resolution_render", "colorspace", "use_pack",
             "page", "page_count", "digest", "label", "width", "use_custom_color",
         )
         return (
-            [getattr(node, attr) for attr in attrs],
+            [getattr(node, attr) for attr in attrs], node.image.name, node.image.filepath,
             tuple(node.location), node.parent.name, node.id_data.nodes.active == node,
             self.image_node_get(node).interpolation,
             sorted((link.from_node.name, link.from_socket.name, link.to_node.name, link.to_socket.name)
@@ -617,9 +664,7 @@ class StorageTest(SVGTextureTestCase):
         bpy.ops.wm.append(directory=self.path("file.blend") + "/Material/", filename="Material.001")
         node = self.node_get()
         self.assertIsNone(self.error_get(node))
-        self.assertEqual(
-            os.path.realpath(bpy.path.abspath(node.filepath)), self.path("art", "wide.svg"),
-        )
+        self.assertEqual(self.source_get(node), self.path("art", "wide.svg"))
 
     def test_link(self):
         self.file_create()
@@ -681,12 +726,69 @@ class FileTest(SVGTextureTestCase):
         node.use_pack = True
         self.assertIsNotNone(node.image_viewport.packed_file)
 
+    def test_source_packed(self):
+        """Packed vector files must be usable without the original one, including for other settings."""
+        pdf_create(self.path("art/document.pdf"), [(255, 0, 0), (0, 255, 0)])
+        node = self.node_create(self.path("art/document.pdf"), resolution='512')
+        image = node.image_viewport
+        node.image.pack()
+        bpy.ops.node.svg_texture_reload()
+        self.assertEqual(node.image_viewport, image)
+        bpy.ops.wm.save_as_mainfile(filepath=self.path("file.blend"))
+        os.remove(self.path("art/document.pdf"))
+
+        bpy.ops.wm.open_mainfile(filepath=self.path("file.blend"))
+        node = self.node_get()
+        self.assertIsNone(self.error_get(node))
+        node.page = 2
+        self.assertIsNone(self.error_get(node))
+        self.assertEqual(pixel_get(node.image_viewport, 0.25, 0.5), (0.0, 1.0, 0.0, 1.0))
+
+        node.image.unpack(method='WRITE_LOCAL')
+        bpy.ops.node.svg_texture_reload()
+        self.assertIsNone(self.error_get(node))
+        self.assertEqual(self.source_get(node), self.path("textures", "document.pdf"))
+
+    def test_source_packed_reload(self):
+        node = self.node_create(self.write("image.svg", SVG_WIDE), resolution='512')
+        node.image.pack()
+        self.write("image.svg", SVG_TALL)
+        bpy.ops.node.svg_texture_reload()
+        self.assertEqual(tuple(node.image_viewport.size), (256, 512))
+        self.assertIsNotNone(node.image.packed_file)
+        os.remove(self.path("image.svg"))
+        bpy.ops.node.svg_texture_reload()
+        self.assertIsNone(self.error_get(node))
+        self.assertEqual(tuple(node.image_viewport.size), (256, 512))
+
+    def test_source_packed_resources(self):
+        """Images next to a SVG file must be found while it is packed."""
+        image = bpy.data.images.new("Image", 8, 8)
+        image.generated_color = (0.0, 1.0, 0.0, 1.0)
+        image.filepath_raw = self.path("image.png")
+        image.file_format = 'PNG'
+        image.save()
+        node = self.node_create(self.write("wide.svg", """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+<image href="image.png" width="10" height="10"/></svg>"""), resolution='512')
+        self.assertEqual(pixel_get(node.image_viewport, 0.5, 0.5), (0.0, 1.0, 0.0, 1.0))
+        node.image.pack()
+        node.resolution_viewport = '1024'
+        self.assertEqual(pixel_get(node.image_viewport, 0.5, 0.5), (0.0, 1.0, 0.0, 1.0))
+
+    def test_source_find_missing(self):
+        self.node_create(self.write("a/wide.svg", SVG_WIDE), resolution='512')
+        bpy.ops.wm.save_as_mainfile(filepath=self.path("file.blend"))
+        os.renames(self.path("a", "wide.svg"), self.path("b", "wide.svg"))
+        bpy.ops.wm.open_mainfile(filepath=self.path("file.blend"))
+        self.assertEqual(self.error_get(self.node_get()), "File not found")
+        bpy.ops.file.find_missing_files(directory=self.path("b"))
+        bpy.ops.node.svg_texture_reload()
+        self.assertIsNone(self.error_get(self.node_get()))
+        self.assertEqual(self.source_get(self.node_get()), self.path("b", "wide.svg"))
+
     def test_paths(self):
         source = self.write("art/wide.svg", SVG_WIDE)
         self.node_create(source, resolution_viewport='512', resolution_render='1024', use_pack=False)
-
-        def source_get(node):
-            return os.path.realpath(bpy.path.abspath(node.filepath))
 
         def image_directory_get(node):
             return os.path.dirname(bpy.path.abspath(node.image_viewport.filepath))
@@ -697,20 +799,20 @@ class FileTest(SVGTextureTestCase):
         bpy.ops.wm.open_mainfile(filepath=self.path("a", "file.blend"))
         node = self.node_get()
         self.assertTrue(node.image_viewport.filepath.startswith("//svg_texture_cache"), node.image_viewport.filepath)
-        self.assertTrue(node.filepath.startswith("//"))
-        self.assertEqual(source_get(node), source)
+        self.assertTrue(node.image.filepath.startswith("//"))
+        self.assertEqual(self.source_get(node), source)
 
         # Saving a copy elsewhere must not change the current file.
-        filepath_prev = node.filepath
+        filepath_prev = node.image.filepath
         bpy.ops.wm.save_as_mainfile(filepath=self.path("b", "c", "copy.blend"), copy=True)
         node = self.node_get()
-        self.assertEqual(node.filepath, filepath_prev)
+        self.assertEqual(node.image.filepath, filepath_prev)
         self.assertEqual(image_directory_get(node), self.path("a", "svg_texture_cache"))
 
         bpy.ops.wm.open_mainfile(filepath=self.path("b", "c", "copy.blend"))
         node = self.node_get()
         self.assertIsNone(self.error_get(node))
-        self.assertEqual(source_get(node), source)
+        self.assertEqual(self.source_get(node), source)
         self.assertEqual(image_directory_get(node), self.path("b", "c", "svg_texture_cache"))
 
     def test_paths_between_drives(self):
@@ -728,7 +830,7 @@ class FileTest(SVGTextureTestCase):
             bpy.ops.wm.open_mainfile(filepath=filepath)
             node = self.node_get()
             self.assertIsNone(self.error_get(node))
-            self.assertEqual(node.filepath, source)
+            self.assertEqual(node.image.filepath, source)
             self.assertTrue(node.image_viewport.filepath.startswith("//svg_texture_cache"))
             bpy.ops.wm.read_homefile(use_factory_startup=True)
 

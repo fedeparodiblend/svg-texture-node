@@ -3,9 +3,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 __all__ = (
+    "VECTOR_EXTENSIONS",
     "image_node_find",
     "image_tree_create",
     "is_rendering",
+    "is_vector_image",
     "node_replace",
     "shader_node_trees",
     "svg_texture_node_find",
@@ -17,6 +19,8 @@ import bpy
 
 NODE_IDNAME = "ShaderNodeTexSVG"
 
+VECTOR_EXTENSIONS = (".svg", ".svgz", ".pdf", ".ai", ".ait")
+
 # Custom property of temporary Image Texture nodes with the identifier of the SVG texture node they stand for,
 # see `active_image.py`.
 UV_REFERENCE_KEY = "svg_texture_uid"
@@ -27,6 +31,13 @@ def is_rendering():
     True while rendering or baking, nodes can't be added or removed as they are used from another thread.
     """
     return bpy.app.is_job_running('RENDER') or bpy.app.is_job_running('OBJECT_BAKE')
+
+
+def is_vector_image(image):
+    """
+    True for images that refer to a vector file. Blender can't display these, but it manages their path and packed file.
+    """
+    return image.source == 'FILE' and image.filepath.lower().endswith(VECTOR_EXTENSIONS)
 
 
 def shader_node_trees():

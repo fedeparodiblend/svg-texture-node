@@ -31,7 +31,9 @@ from .node_utils import (
     NODE_IDNAME,
     UV_REFERENCE_KEY,
     is_rendering,
+    is_vector_image,
     shader_node_trees,
+    svg_texture_nodes,
     uv_reference_find,
 )
 
@@ -215,6 +217,25 @@ def _uv_editors_update():
                 _image_set(space, space.image)
 
 
+def _vector_images_replace():
+    """
+    Blender can't display vector files, use the image of a node when one is chosen in an editor.
+    """
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            for space in area.spaces:
+                if space.type != 'IMAGE_EDITOR' or space.image is None or not is_vector_image(space.image):
+                    continue
+                nodes = [
+                    node for node in svg_texture_nodes()
+                    if node.image == space.image and node.image_viewport is not None
+                ]
+                if nodes:
+                    # Prefer the active node, as others can use a different page.
+                    node = next((node for node in nodes if node == node.id_data.nodes.active), nodes[0])
+                    image_replace(space.image, node.image_viewport)
+
+
 # -----------------------------------------------------------------------------
 # UV References
 #
@@ -325,6 +346,7 @@ def tag_uv_references():
 # Updates
 
 def update():
+    _vector_images_replace()
     _active_nodes_update()
     _uv_editors_update()
     _uv_references_update()

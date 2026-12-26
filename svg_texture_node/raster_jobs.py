@@ -9,6 +9,7 @@ Queue of rasterizing processes. Must only be used from the main thread.
 __all__ = (
     "RasterSpec",
     "clear",
+    "data_digest",
     "error_get",
     "errors_clear",
     "page_count_get",
@@ -37,6 +38,8 @@ WORKER_FILEPATH = os.path.join(os.path.dirname(__file__), "rasterize_worker.py")
 
 class RasterSpec(NamedTuple):
     source: str
+    # File with the content of the source, this is another one when the source is packed.
+    source_data: str
     digest: str
     page: int
     resolution: int
@@ -59,6 +62,23 @@ _page_counts = {}
 _digests = {}
 
 
+def _hasher_create(data=b""):
+    return hashlib.blake2b(data, digest_size=6, salt=bytes((RASTER_VERSION,)))
+
+
+def _hasher_finish(hasher, filepath):
+    # The extension determines how the file is read.
+    hasher.update(os.path.splitext(filepath)[1].lower().encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def data_digest(data, filepath):
+    """
+    Digest of a packed file, the same as for the file it was created from.
+    """
+    return _hasher_finish(_hasher_create(data), filepath)
+
+
 def source_digest(filepath):
     status = os.stat(filepath)
     key = (status.st_mtime_ns, status.st_size)
@@ -67,10 +87,7 @@ def source_digest(filepath):
         return cached[1]
 
     with open(filepath, "rb") as file:
-        hasher = hashlib.file_digest(file, lambda: hashlib.blake2b(digest_size=6, salt=bytes((RASTER_VERSION,))))
-    # The extension determines how the file is read.
-    hasher.update(os.path.splitext(filepath)[1].lower().encode("utf-8"))
-    digest = hasher.hexdigest()
+        digest = _hasher_finish(hashlib.file_digest(file, _hasher_create), filepath)
     _digests[filepath] = (key, digest)
     return digest
 
@@ -110,7 +127,8 @@ def _start(output, spec):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     message = {
-        "source": spec.source,
+        "source": spec.source_data,
+        "resources_directory": os.path.dirname(spec.source),
         "output": output,
         "page": spec.page,
         "resolution": spec.resolution,

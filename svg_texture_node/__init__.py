@@ -19,7 +19,6 @@ classes = (
     *preferences.classes,
     *nodes.classes,
     *operators.classes,
-    *ui.classes,
 )
 
 

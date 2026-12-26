@@ -89,14 +89,14 @@ def rasterize_pdf(filepath, page, resolution):
     )
 
 
-def rasterize_svg(filepath, resolution):
+def rasterize_svg(filepath, resources_directory, resolution):
     import resvg_py
 
     def render(**size):
         try:
             return bytes(resvg_py.svg_to_bytes(
                 svg_path=filepath,
-                resources_dir=os.path.dirname(filepath),
+                resources_dir=resources_directory,
                 **size,
             ))
         except Exception as ex:
@@ -113,7 +113,7 @@ def rasterize(request):
     extension = os.path.splitext(source)[1].lower()
 
     if extension in {".svg", ".svgz"}:
-        data = rasterize_svg(source, request["resolution"])
+        data = rasterize_svg(source, request["resources_directory"], request["resolution"])
         page_count = 1
     elif extension in {".pdf", ".ai", ".ait"}:
         data, page_count = rasterize_pdf(source, request["page"], request["resolution"])

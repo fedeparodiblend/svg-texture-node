@@ -24,6 +24,7 @@ from .node_utils import (
     NODE_IDNAME,
     image_node_find,
     image_tree_create,
+    is_vector_image,
 )
 from .preferences import (
     preferences_get,
@@ -43,6 +44,10 @@ resolution_custom_items = (
 
 def _node_update(_self, _context):
     image_sync.tag_update()
+
+
+def _image_poll(_self, image):
+    return is_vector_image(image)
 
 
 def _page_transform(self, value, _value_prev, _is_set):
@@ -87,11 +92,11 @@ class ShaderNodeTexSVG(ShaderNodeCustomGroup):
     bl_width_default = 240
     bl_width_min = 160
 
-    filepath: StringProperty(
-        name="File Path",
+    image: PointerProperty(
+        name="Image",
         description="SVG, PDF, or PDF-compatible AI file to use as an image",
-        subtype='FILE_PATH',
-        options={'PATH_SUPPORTS_BLEND_RELATIVE'},
+        type=Image,
+        poll=_image_poll,
         update=_node_update,
     )
     page: IntProperty(
@@ -149,9 +154,9 @@ class ShaderNodeTexSVG(ShaderNodeCustomGroup):
         update=_node_update,
     )
     use_pack: BoolProperty(
-        name="Pack Image",
+        name="Pack Rasterized Image",
         description=(
-            "Store the image in the blend file, instead of in a directory next to it. "
+            "Store the rasterized image in the blend file, instead of in a directory next to it. "
             "The Cycles texture cache is only available for images that are not packed"
         ),
         default=True,
@@ -190,24 +195,19 @@ class ShaderNodeTexSVG(ShaderNodeCustomGroup):
 
     def free(self):
         # Blender doesn't release the data used by custom properties of removed nodes.
+        self.image = None
         self.image_viewport = None
         self.image_render = None
 
     def draw_label(self):
-        return bpy.path.basename(self.filepath) or self.bl_label
+        return self.image.name if self.image is not None else self.bl_label
 
     def draw_buttons(self, _context, layout):
         row = layout.row(align=True)
         row.context_pointer_set("svg_texture_node", self)
-        sub = row.row(align=True)
-        sub.ui_units_x = 1.6
-        # The drop-down arrow is only displayed for menus with a text.
-        sub.menu("NODE_MT_svg_texture_browse", text=" ", icon='IMAGE_DATA', translate=False)
-        if not self.filepath:
-            row.operator("node.svg_texture_open", icon='FILE_FOLDER').uid = self.node_tree.session_uid
+        row.template_ID(self, "image", open="node.svg_texture_open")
+        if self.image is None:
             return
-
-        row.prop(self, "filepath", text="")
         row.operator("node.svg_texture_reload", text="", icon='FILE_REFRESH')
 
         if (error := image_sync.error_get(self)) is not None:
@@ -216,7 +216,7 @@ class ShaderNodeTexSVG(ShaderNodeCustomGroup):
             row.label(text=error, icon='ERROR')
 
         if self.page_count > 1:
-            layout.prop(self, "page", text="Page (of {:d})".format(self.page_count))
+            layout.prop(self, "page", text="Page {:d} (of {:d})".format(self.page, self.page_count))
 
         image_node = image_node_find(self.node_tree)
         if image_node is not None:
@@ -242,8 +242,19 @@ class ShaderNodeTexSVG(ShaderNodeCustomGroup):
 
     def draw_buttons_ext(self, context, layout):
         self.draw_buttons(context, layout)
-        if not self.filepath:
+        if self.image is None:
             return
+
+        is_packed = self.image.packed_file is not None
+        row = layout.row(align=True)
+        row.context_pointer_set("edit_image", self.image)
+        if is_packed:
+            row.operator("image.unpack", text="", icon='PACKAGE').id = self.image.name
+        else:
+            row.operator("image.pack", text="", icon='UGLYPACKAGE')
+        sub = row.row(align=True)
+        sub.enabled = not is_packed
+        sub.prop(self.image, "filepath", text="")
 
         layout.prop(self, "use_pack")
         if image_sync.is_pending(self):

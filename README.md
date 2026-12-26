@@ -8,7 +8,7 @@ Use SVG, PDF and PDF-compatible AI files as image textures in Blender's shader e
   For a solid background, use the alpha as the factor of a *Mix Color* node.
 - No extra render cost. The file is converted to a PNG image before rendering,
   so Cycles and EEVEE use it like any other image texture.
-- Images are packed in the blend file, so there are no additional files to keep track of.
+- Rasterized images are packed in the blend file. The vector file can be packed as well.
 - Works with the Simplify texture limits and the viewport texture size limit.
 
 Supports `.svg`, `.svgz`, `.pdf`, `.ai` and `.ait` files. Requires Blender 5.2 LTS or newer.
@@ -17,7 +17,9 @@ Supports `.svg`, `.svgz`, `.pdf`, `.ai` and `.ait` files. Requires Blender 5.2 L
 
 All settings are available on the node. The *Node* tab of the sidebar (`N`) has some additional ones:
 
-- *Pack Image*: Disable to store the images in a `svg_texture_cache` directory next to the blend file instead.
+- *File Path*: The location of the vector file, with a button to pack it in the blend file.
+- *Pack Rasterized Image*: Disable to store the rasterized images in a `svg_texture_cache` directory
+  next to the blend file instead.
   This keeps the blend file small, and is required to use the Cycles texture cache.
 - *Convert to Image Texture*: Replace the selected nodes by regular Image Texture nodes.
 
@@ -26,7 +28,18 @@ Blender ignores nodes from extensions when it looks for the image of a material,
 so this is needed for operators like *Unwrap* or *Project from View* to use the aspect ratio of the image.
 It is removed when leaving edit mode, and never saved.
 
-The menu next to the file path lists the vector files that are already used in the blend file.
+### Vector Files
+
+Vector files are managed by Blender like any other image, and can be shared by nodes with different settings.
+Use *File > External Data* to pack them, or to find missing ones.
+
+- Press the reload button on the node after editing a vector file. Packed files are updated as well,
+  as long as the original file is available.
+- Reloading the rasterized image from an image editor has the same effect, unless the vector file is packed.
+  The *Auto Reload* extension also works with vector files.
+- When a vector file is missing, nodes keep using the last rasterized image.
+  Changes to the page or resolution need the vector file.
+- Images that are linked from a SVG file are not packed with it, embed them instead.
 
 With the Node Wrangler add-on enabled, `Ctrl T` adds *Texture Coordinate* and *Mapping* nodes
 like it does for other textures.

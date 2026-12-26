@@ -10,6 +10,7 @@ __all__ = (
     "cache_clear",
     "cache_size_get",
     "error_get",
+    "is_internal_tree",
     "is_pending",
     "main_thread_call",
     "path_for_storage",
@@ -38,6 +39,7 @@ from . import (
 )
 from .node_utils import (
     image_node_find,
+    is_vector_image,
     svg_texture_nodes,
     uv_reference_find,
 )
@@ -48,6 +50,13 @@ CACHE_DIRNAME = "svg_texture_cache"
 CACHE_DAYS_MAX = 30
 
 TIMER_INTERVAL = 0.1
+
+# Size of the thumbnails of vector files on their longest side, and how much smaller their icons are.
+PREVIEW_RESOLUTION = 256
+PREVIEW_ICON_FACTOR = 8
+
+# Custom property of vector files with the digest their thumbnail was created from.
+PREVIEW_KEY = "svg_texture_preview"
 
 # Avoid rasterizing every intermediate value while dragging a slider.
 UPDATE_DELAY = 0.25
@@ -63,6 +72,10 @@ class _State:
     tag_time = None
     # Ignore changes to node properties.
     is_locked = False
+    # Vector files at the time of the last update, see `_vector_images_state`.
+    vector_images = {}
+    # The `session_uid` of the internal node trees at the time of the last update.
+    tree_uids = frozenset()
 
 
 # Messages and pending state, by `session_uid` of the internal node tree.
@@ -150,6 +163,74 @@ def path_for_storage(filepath):
 
 
 # -----------------------------------------------------------------------------
+# Vector Files
+
+def _vector_images_state():
+    """
+    Values that change when Blender or another add-on replaces a vector file.
+
+    Reloading one that is not packed goes unnoticed, as Blender has nothing to update. The Auto Reload extension
+    is supported by its own property, with the modification time of the file it reloaded last.
+    """
+    return {
+        image.session_uid: (
+            image.filepath,
+            image.packed_file.as_pointer() if image.packed_file is not None else None,
+            getattr(image, "file_modif_date", None),
+        )
+        for image in bpy.data.images if is_vector_image(image)
+    }
+
+
+def _source_get(image):
+    """
+    Return the path of a vector file, the path of a file to read its content from, and the digest of the content.
+    """
+    source = os.path.normpath(bpy.path.abspath(image.filepath, library=image.library))
+    if image.packed_file is None:
+        return source, source, raster_jobs.source_digest(source)
+
+    # Rasterizing happens in another process, that can't access packed files.
+    data = image.packed_file.data
+    digest = raster_jobs.data_digest(data, source)
+    source_data = os.path.join(_user_directory(), digest + os.path.splitext(source)[1].lower())
+    if not os.path.exists(source_data):
+        with open(source_data, "wb") as file:
+            file.write(data)
+    return source, source_data, digest
+
+
+def _preview_ensure(image, spec):
+    """
+    Blender can't create a thumbnail for vector files, use their first page.
+    """
+    if bpy.app.background or not image.is_editable or image.get(PREVIEW_KEY) == spec.digest:
+        return
+
+    spec = spec._replace(page=1, resolution=PREVIEW_RESOLUTION)
+    output = os.path.join(_user_directory(), spec.filename())
+    if raster_jobs.error_get(output) is not None:
+        return
+    if not os.path.exists(output):
+        raster_jobs.request(spec, output)
+        return
+
+    preview = image.preview_ensure()
+    image_preview = bpy.data.images.load(output, check_existing=False)
+    try:
+        width, height = image_preview.size
+        preview.image_size = (width, height)
+        preview.image_pixels_float = image_preview.pixels[:]
+        width, height = (max(size // PREVIEW_ICON_FACTOR, 1) for size in (width, height))
+        image_preview.scale(width, height)
+        preview.icon_size = (width, height)
+        preview.icon_pixels_float = image_preview.pixels[:]
+    finally:
+        bpy.data.images.remove(image_preview)
+    image[PREVIEW_KEY] = spec.digest
+
+
+# -----------------------------------------------------------------------------
 # Images
 
 def _image_filename(image):
@@ -215,6 +296,18 @@ def _image_ensure(image, node, output):
     return image
 
 
+def _image_rename(image, node, resolution):
+    """
+    Use a readable name, unless the image was renamed by the user.
+    """
+    stem = os.path.splitext(bpy.path.basename(node.image.filepath))[0]
+    page = "-p{:d}".format(node.page) if node.page_count > 1 else ""
+    name = "{:s}{:s}-{:d}-raster.png".format(stem, page, resolution)
+    # The name is not available while the previous version of the image is still in use.
+    if image.name != name and image.name.startswith((name, _image_filename(image))) and name not in bpy.data.images:
+        image.name = name
+
+
 def _image_is_unused(image):
     if image.users == 0:
         return True
@@ -244,25 +337,28 @@ def _node_images_set(node, image_viewport, image_render):
             bpy.data.images.remove(image)
 
 
-def _node_sync(node, blend_directory):
+def _node_sync(node, blend_directory, sources):
     """
     Return true when the images match the settings, false when they are still being rasterized.
     """
-    if not node.filepath:
+    if node.image is None:
         _node_images_set(node, None, None)
         return True
 
-    source = os.path.normpath(bpy.path.abspath(node.filepath))
+    uid = node.image.session_uid
     try:
-        digest = raster_jobs.source_digest(source)
+        if uid not in sources:
+            sources[uid] = _source_get(node.image)
     except FileNotFoundError:
         # Swap the images regardless, so files can be used without their source.
         if node.image_viewport is not None and node.image_render is not None:
             _node_images_set(node, node.image_viewport, node.image_render)
         raise
 
+    source, source_data, digest = sources[uid]
     spec = raster_jobs.RasterSpec(
         source=source,
+        source_data=source_data,
         digest=digest,
         page=node.page,
         resolution=node.resolution_viewport_get(),
@@ -287,7 +383,7 @@ def _node_sync(node, blend_directory):
         node.digest = digest
         if node.page > page_count:
             node.page = page_count
-            return _node_sync(node, blend_directory)
+            return _node_sync(node, blend_directory, sources)
 
     # Evaluate both, so that they are rasterized in parallel.
     is_ready = _output_ensure(node.image_viewport, node, spec, output)
@@ -298,6 +394,9 @@ def _node_sync(node, blend_directory):
     image_viewport = _image_ensure(node.image_viewport, node, output)
     image_render = _image_ensure(node.image_render, node, output_render)
     _node_images_set(node, image_viewport, image_render)
+    _image_rename(image_viewport, node, spec.resolution)
+    _image_rename(image_render, node, spec_render.resolution)
+    _preview_ensure(node.image, spec)
     return True
 
 
@@ -324,18 +423,23 @@ def sync_all(blend_directory=None):
     _errors.clear()
     _pending.clear()
     _State.tag_time = None
+    # Nodes can share their vector file.
+    sources = {}
+    nodes = svg_texture_nodes()
     with updates_disabled():
-        for node in svg_texture_nodes():
+        for node in nodes:
             if node.node_tree is None:
                 continue
             uid = node.node_tree.session_uid
             try:
-                if not _node_sync(node, blend_directory):
+                if not _node_sync(node, blend_directory, sources):
                     _pending.add(uid)
             except FileNotFoundError:
                 _errors[uid] = "File not found"
             except (OSError, RuntimeError) as ex:
                 _errors[uid] = str(ex)
+    _State.vector_images = _vector_images_state()
+    _State.tree_uids = frozenset(node.node_tree.session_uid for node in nodes if node.node_tree is not None)
     return not _pending
 
 
@@ -357,6 +461,10 @@ def tag_update():
         sync_all_wait()
     else:
         _State.tag_time = time.monotonic()
+
+
+def is_internal_tree(id_data):
+    return id_data.session_uid in _State.tree_uids
 
 
 def error_get(node):
@@ -410,6 +518,10 @@ def _redraw_node_editors():
 def _timer():
     while not _main_thread_queue.empty():
         _main_thread_queue.get()()
+
+    # These can change outside of the node, for example when packing or looking for missing files.
+    if _State.tag_time is None and _vector_images_state() != _State.vector_images:
+        tag_update()
 
     is_tagged = _State.tag_time is not None and time.monotonic() - _State.tag_time > UPDATE_DELAY
     if raster_jobs.update() or is_tagged:

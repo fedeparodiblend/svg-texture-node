@@ -25,6 +25,9 @@ so every change must be written as if it were the final, published version.
 
 - The node is a `ShaderNodeCustomGroup` whose internal node tree contains an Image Texture node.
   Every node owns its internal tree, and nodes with the same settings share their images.
+- Vector files are image data-blocks, so Blender manages their path, users and packed file.
+  Blender can't read them, so they must never be used by an Image Texture node.
+  Never load pixels into them either: saving the image would overwrite the vector file.
 - Blend files store the nodes as regular node groups (`node_storage.py`), so they work without the extension.
   Nodes are replaced before saving and restored afterwards, never keep references to them across a save.
 - Blender finds the active image of a material in its own nodes only (`active_image.py`).

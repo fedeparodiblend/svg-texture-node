@@ -27,14 +27,14 @@ from . import (
 )
 from .node_utils import (
     NODE_IDNAME,
+    VECTOR_EXTENSIONS,
     image_node_find,
     node_replace,
     svg_texture_node_find,
     svg_texture_nodes,
 )
 
-FILE_EXTENSIONS = (".svg", ".svgz", ".pdf", ".ai", ".ait")
-FILTER_GLOB = ";".join("*" + extension for extension in FILE_EXTENSIONS)
+FILTER_GLOB = ";".join("*" + extension for extension in VECTOR_EXTENSIONS)
 
 
 def _is_shader_editor(context):
@@ -46,6 +46,14 @@ def _is_shader_editor(context):
         (space.edit_tree is not None) and
         space.edit_tree.is_editable
     )
+
+
+def _image_load(operator, filepath):
+    try:
+        return bpy.data.images.load(image_sync.path_for_storage(filepath), check_existing=True)
+    except RuntimeError as ex:
+        operator.report({'ERROR'}, str(ex))
+        return None
 
 
 class NODE_OT_add_svg_texture(Operator):
@@ -83,6 +91,9 @@ class NODE_OT_add_svg_texture(Operator):
         if not filepaths:
             self.report({'WARNING'}, "No file selected")
             return {'CANCELLED'}
+        images = [image for filepath in filepaths if (image := _image_load(self, filepath)) is not None]
+        if not images:
+            return {'CANCELLED'}
 
         space = context.space_data
         node_tree = space.edit_tree
@@ -90,7 +101,7 @@ class NODE_OT_add_svg_texture(Operator):
             node.select = False
 
         x, y = space.cursor_location
-        for filepath in filepaths:
+        for image in images:
             node = node_tree.nodes.new(NODE_IDNAME)
             node.location = (x, y)
             node.select = True
@@ -98,7 +109,7 @@ class NODE_OT_add_svg_texture(Operator):
             x += node.width + 40.0
 
             node.page = self.page
-            node.filepath = image_sync.path_for_storage(filepath)
+            node.image = image
 
         return {'FINISHED'}
 
@@ -134,21 +145,34 @@ class NODE_OT_svg_texture_open(Operator):
         node = svg_texture_node_find(self.uid)
         if node is None or not self.filepath:
             return {'CANCELLED'}
-        node.filepath = image_sync.path_for_storage(self.filepath)
+        image = _image_load(self, self.filepath)
+        if image is None:
+            return {'CANCELLED'}
+        node.image = image
         return {'FINISHED'}
 
     def invoke(self, context, _event):
+        node = getattr(context, "svg_texture_node", None)
+        if node is None:
+            return {'CANCELLED'}
+        self.uid = node.node_tree.session_uid
+        if node.image is not None:
+            self.filepath = bpy.path.abspath(node.image.filepath, library=node.image.library)
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 
 
 class NODE_OT_svg_texture_reload(Operator):
-    """Rasterize SVG textures again when their files changed"""
+    """Rasterize SVG textures again when their files changed, including packed ones"""
     bl_idname = "node.svg_texture_reload"
     bl_label = "Reload SVG Textures"
     bl_options = {'REGISTER'}
 
     def execute(self, _context):
+        # Blender packs the file again, or keeps the packed one when the original is not available.
+        for image in {node.image for node in svg_texture_nodes()} - {None}:
+            if image.packed_file is not None and image.is_editable:
+                image.reload()
         raster_jobs.errors_clear()
         image_sync.tag_update()
         return {'FINISHED'}
@@ -265,7 +289,7 @@ class NODE_FH_svg_texture(FileHandler):
     bl_idname = "NODE_FH_svg_texture"
     bl_label = "SVG texture"
     bl_import_operator = "node.add_svg_texture"
-    bl_file_extensions = ";".join(FILE_EXTENSIONS)
+    bl_file_extensions = ";".join(VECTOR_EXTENSIONS)
 
     @classmethod
     def poll_drop(cls, context):

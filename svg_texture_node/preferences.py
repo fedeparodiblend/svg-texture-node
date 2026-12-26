@@ -42,8 +42,8 @@ class SVGTexturePreferences(AddonPreferences):
         default='2048',
     )
     use_pack: BoolProperty(
-        name="Pack Images",
-        description="Store images in the blend file, for new nodes",
+        name="Pack Rasterized Images",
+        description="Store rasterized images in the blend file, for new nodes",
         default=True,
     )
 
