@@ -93,3 +93,6 @@ Build, install and test:
 
 GPL-3.0-or-later. Bundles [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) (BSD-3-Clause, Apache-2.0)
 and [resvg-py](https://github.com/baseplate-admin/resvg-py) (MIT).
+
+This extension is provided "as is", without warranty of any kind. Use it at your own risk.
+See the [license](LICENSE) for details.
