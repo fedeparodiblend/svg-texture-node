@@ -1,15 +1,19 @@
 # SVG Texture Node
 
-Use SVG, PDF and PDF-compatible AI files as image textures in Blender's shader editor.
+Adds an **SVG Texture** node to Blender's shader editor. It works like the Image Texture node,
+but it opens SVG, PDF and AI files.
+
+## Features
 
 - Drag and drop files into the shader editor, or use *Add > Texture > SVG Texture*.
-- Choose the page or artboard, color space, and separate resolutions for the viewport and final renders.
-- Transparent backgrounds are kept, and available from the *Alpha* output.
-  For a solid background, use the alpha as the factor of a *Mix Color* node.
+- Choose the page or artboard of PDF and AI files.
+- Set one resolution for the viewport and another for the final render.
+- Transparent backgrounds are kept, with an *Alpha* output.
+- Reload the file with one click after you edit it.
 - No extra render cost. The file is converted to a PNG image before rendering,
   so Cycles and EEVEE use it like any other image texture.
-- Rasterized images are packed in the blend file. The vector file can be packed as well.
-- Works with the Simplify texture limits and the viewport texture size limit.
+- The blend file also opens correctly on computers without this add-on.
+- Convert the node to a regular Image Texture node at any time.
 
 Supports `.svg`, `.svgz`, `.pdf`, `.ai` and `.ait` files. Requires Blender 5.2 LTS or newer.
 
@@ -22,6 +26,10 @@ All settings are available on the node. The *Node* tab of the sidebar (`N`) has 
   next to the blend file instead.
   This keeps the blend file small, and is required to use the Cycles texture cache.
 - *Convert to Image Texture*: Replace the selected nodes by regular Image Texture nodes.
+
+For a solid background, use the *Alpha* output as the factor of a *Mix Color* node.
+
+The Simplify texture limits and the viewport texture size limit also apply to SVG textures.
 
 In edit mode, a collapsed *UV Reference* node is displayed next to SVG textures that are not square.
 Blender ignores nodes from extensions when it looks for the image of a material,
@@ -61,12 +69,11 @@ Files saved while rendering are an exception, save them again once the render is
 - EPS files are not supported, save them as PDF or SVG instead.
 - SVG text uses the fonts installed on the system, convert it to outlines for consistent results.
 - CMYK colors are converted to sRGB, and may differ from the original application.
-- FBX, OBJ and USD files are exported without the texture, like for any image inside of a node group.
-  Use *Convert to Image Texture* before exporting.
+- Use *Convert to Image Texture* before you paint on the texture, bake to it, or export to FBX, OBJ or USD.
+  Otherwise, texture painting changes the regular Image Texture node that was active before,
+  and exported files do not include the texture, like for any image inside of a node group.
 - glTF files are exported with the viewport resolution.
   To use the render resolution, set both to the same value or use *Convert to Image Texture*.
-- SVG textures can't be painted on, or used as the target when baking. Select a regular Image Texture node instead.
-  Texture painting changes the regular one that was active before, even when a SVG texture is selected.
 
 ## Development
 
