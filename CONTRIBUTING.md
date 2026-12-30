@@ -44,6 +44,19 @@ so every change must be written as if it were the final, published version.
 - Follow the [extension platform terms](https://extensions.blender.org/terms-of-service/):
   no updater, no advertising in the UI, no network access, no "Blender" in the name.
 
+## Building
+
+Download the wheels listed in `blender_manifest.toml`, once for each platform
+(`macosx_13_0_arm64`, `win_amd64`, `win_arm64`, `manylinux_2_17_x86_64`):
+
+    pip download --no-deps --only-binary=:all: --python-version 3.13 --platform PLATFORM \
+        --dest svg_texture_node/wheels pypdfium2==5.16.0 resvg-py==0.5.0
+
+Build and install:
+
+    blender --command extension build --source-dir svg_texture_node --output-dir dist
+    blender --command extension install-file --repo user_default --enable dist/svg_texture_node-VERSION.zip
+
 ## Testing
 
 Always use `--factory-startup`, so user add-ons are not loaded.

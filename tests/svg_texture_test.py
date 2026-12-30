@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Requires the extension to be installed, see README.md.
+Requires the extension to be installed, see CONTRIBUTING.md.
 
 blender --background --factory-startup --python-exit-code 1 --python tests/svg_texture_test.py
 """
